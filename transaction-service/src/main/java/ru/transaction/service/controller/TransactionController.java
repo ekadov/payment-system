@@ -33,6 +33,19 @@ public class TransactionController implements TransactionsApiDelegate {
         return ResponseEntity.ok(metrics.record("confirm", type, () -> confirmOnce(type, idempotencyKey, request)));
     }
 
+    @Override
+    public ResponseEntity<TransactionConfirmResponse> confirmTransfer(UUID idempotencyKey, TransferConfirmation body) {
+        UUID user = currentUser.id();
+        return ResponseEntity.ok(metrics.record("confirm", TransactionType.TRANSFER, () -> {
+            try {
+                return transactionService.confirmTransfer(user, idempotencyKey, body.getQuoteToken());
+            } catch (DataIntegrityViolationException ex) {
+                return transactionService.replayTransfer(user, idempotencyKey, body.getQuoteToken())
+                        .orElseThrow(() -> ex);
+            }
+        }));
+    }
+
     private TransactionConfirmResponse confirmOnce(TransactionType type, UUID idempotencyKey, TransactionRequest request) {
         try {
             return transactionService.confirm(type, idempotencyKey, request);

@@ -141,6 +141,45 @@ class TransactionFlowIntegrationTest {
         assertThat(balance(userUid, walletUid)).isEqualByComparingTo("149.50");
     }
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Test
+    void crossCurrencyTransferUsesSignedSnapshotOnlyOnce() throws Exception {
+        UUID sender = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        UUID source = createWallet(sender, "USD");
+        UUID eur = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        var wallet = read(perform(recipient, post("/wallets"), createWalletJson(recipient, eur, "EUR"))
+                .andExpect(status().isCreated()));
+        UUID target = UUID.fromString(wallet.get("uid").asText());
+        jdbc.update("update wallets set balance = 100 where uid = ?", source);
+
+        perform(sender, get("/wallets/{uid}/currency", target), null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.currencyCode").value("EUR"))
+                .andExpect(jsonPath("$.balance").doesNotExist());
+        var init = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(
+                transferJson(sender, source, target, "40.00"));
+        init.putObject("rateSnapshot").put("sourceCode", "USD").put("destinationCode", "EUR")
+                .put("rateId", 42).put("providerCode", "ERA").put("rate", new BigDecimal("0.85"))
+                .put("effectiveAt", "2026-01-01T00:00:00Z");
+        var quote = read(perform(sender, post("/transactions/transfer/init"), init.toString())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.creditAmount").value(34.0))
+                .andExpect(jsonPath("$.debitAmount").value(40.2)));
+        String body = objectMapper.createObjectNode().put("quoteToken", quote.get("quoteToken").asText()).toString();
+        UUID key = UUID.randomUUID();
+        confirmRequest(recipient, "transfer", key, body).andExpect(status().isForbidden());
+        var result = read(confirmRequest(sender, "transfer", key, body).andExpect(status().isOk()));
+        confirmRequest(sender, "transfer", key, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(result.get("transactionId").asText()));
+        confirmRequest(sender, "transfer", UUID.randomUUID(), body).andExpect(status().isConflict());
+        assertThat(balance(sender, source)).isEqualByComparingTo("59.80");
+        assertThat(balance(recipient, target)).isEqualByComparingTo("34.00");
+        var saved = transactionsRepository.findByUserUidAndIdempotencyKey(sender, key).orElseThrow();
+        assertThat(saved.getRateId()).isEqualTo(42L);
+        assertThat(saved.getQuoteId()).isNotNull();
+    }
+
     @Test
     void transferCompletesSynchronously() throws Exception {
         UUID sender = UUID.randomUUID();
@@ -149,7 +188,18 @@ class TransactionFlowIntegrationTest {
         UUID target = createWallet(recipient, "target");
         deposit(sender, source, "100.00");
 
-        confirm(sender, "transfer", transferJson(sender, source, target, "40.00"), "COMPLETED");
+        var init = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(
+                transferJson(sender, source, target, "40.00"));
+        init.putObject("rateSnapshot").put("sourceCode", "USD").put("destinationCode", "USD").put("rate", 1);
+        var quote = read(perform(sender, post("/transactions/transfer/init"), init.toString())
+                .andExpect(status().isOk()));
+        String body = objectMapper.createObjectNode().put("quoteToken", quote.get("quoteToken").asText()).toString();
+        UUID key = UUID.randomUUID();
+        var result = read(confirmRequest(sender, "transfer", key, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED")));
+        confirmRequest(sender, "transfer", key, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(result.get("transactionId").asText()));
+        confirmRequest(sender, "transfer", UUID.randomUUID(), body).andExpect(status().isConflict());
 
         assertThat(balance(sender, source)).isEqualByComparingTo("59.80");
         assertThat(balance(recipient, target)).isEqualByComparingTo("40.00");

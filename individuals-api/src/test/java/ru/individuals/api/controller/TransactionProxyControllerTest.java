@@ -10,7 +10,11 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import ru.individuals.api.client.currency.generated.api.RatesApi;
+import ru.individuals.api.client.currency.generated.model.RateResponse;
 import ru.individuals.api.client.transaction.generated.api.TransactionsApi;
+import ru.individuals.api.client.transaction.generated.model.WalletCurrency;
+import ru.individuals.api.client.transaction.generated.model.TransactionInitResponse;
 import ru.individuals.api.client.transaction.generated.api.WalletsApi;
 import ru.individuals.api.client.transaction.generated.model.CreateWalletRequest;
 import ru.individuals.api.client.transaction.generated.model.TransactionRequest;
@@ -46,6 +50,9 @@ class TransactionProxyControllerTest {
 
     @MockitoBean
     private TransactionsApi transactionsApi;
+
+    @MockitoBean
+    private RatesApi ratesApi;
 
     @MockitoBean
     private WalletsApi walletsApi;
@@ -164,6 +171,46 @@ class TransactionProxyControllerTest {
                 .expectStatus().isNotFound()
                 .expectBody()
                 .jsonPath("$.detail").isEqualTo("Wallet not found");
+    }
+
+    @Test
+    void transferUsesServerRateAndIgnoresClientCalculations() {
+        UUID source = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        when(walletsApi.getWallet(source)).thenReturn(wallet(USER).currencyCode("USD"));
+        when(walletsApi.getWalletCurrency(target)).thenReturn(new WalletCurrency().currencyCode("EUR"));
+        when(ratesApi.getRate("USD", "EUR", null)).thenReturn(new RateResponse()
+                .sourceCode("USD").destinationCode("EUR").rateId(7L).rate(new BigDecimal("0.9"))
+                .providerCode("ERA").effectiveAt(OffsetDateTime.now()));
+        when(transactionsApi.initTransaction(eq(TransactionType.TRANSFER), any()))
+                .thenReturn(new TransactionInitResponse().quoteToken("signed"));
+
+        webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(USER.toString())))
+                .post().uri("/v1/transactions/transfer/init")
+                .bodyValue(Map.of("walletUid", source, "targetWalletUid", target, "amount", 10,
+                        "rateSnapshot", Map.of("rate", 100)))
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.quoteToken").isEqualTo("signed");
+        verify(transactionsApi).initTransaction(eq(TransactionType.TRANSFER), org.mockito.ArgumentMatchers.argThat(
+                request -> request.getUserUid().equals(USER) && request.getRateSnapshot().getRateId() == 7L
+                        && request.getRateSnapshot().getRate().compareTo(new BigDecimal("0.9")) == 0));
+    }
+
+    @Test
+    void sameCurrencyAndConfirmNeedNoRateLookup() {
+        UUID source = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        UUID key = UUID.randomUUID();
+        when(walletsApi.getWallet(source)).thenReturn(wallet(USER).currencyCode("USD"));
+        when(walletsApi.getWalletCurrency(target)).thenReturn(new WalletCurrency().currencyCode("USD"));
+        var client = webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(USER.toString())));
+        client.post().uri("/v1/transactions/transfer/init")
+                .bodyValue(Map.of("walletUid", source, "targetWalletUid", target, "amount", 10))
+                .exchange().expectStatus().isOk();
+        client.post().uri("/v1/transactions/transfer/confirm").header("Idempotency-Key", key.toString())
+                .bodyValue(Map.of("quoteToken", "signed")).exchange().expectStatus().isOk();
+        verify(transactionsApi).confirmTransfer(eq(key), org.mockito.ArgumentMatchers.argThat(
+                request -> request.getQuoteToken().equals("signed")));
+        verifyNoInteractions(ratesApi);
     }
 
     private static WalletResponse wallet(UUID userUid) {

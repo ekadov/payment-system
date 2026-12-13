@@ -59,16 +59,16 @@ class ShardMigrationIntegrationTest {
         new ShardMigrator(SHARDING_URL).migrate();
 
         assertThat(tableExists(V1_SHARD, "outbox_events")).isTrue();
-        assertThat(history(V1_SHARD)).containsExactly("1:BASELINE", "2:SQL", "3:SQL");
+        assertThat(history(V1_SHARD)).containsExactly("1:BASELINE", "2:SQL", "3:SQL", "4:SQL");
         assertThat(balance(V1_SHARD, V1_WALLET)).isEqualByComparingTo(BALANCE);
 
-        assertThat(history(V2_SHARD)).containsExactly("2:BASELINE", "3:SQL");
+        assertThat(history(V2_SHARD)).containsExactly("2:BASELINE", "3:SQL", "4:SQL");
         assertThat(balance(V2_SHARD, V2_WALLET)).isEqualByComparingTo(BALANCE);
 
         // Повторный запуск (рестарт приложения) ничего не меняет.
         new ShardMigrator(SHARDING_URL).migrate();
-        assertThat(history(V1_SHARD)).containsExactly("1:BASELINE", "2:SQL", "3:SQL");
-        assertThat(history(V2_SHARD)).containsExactly("2:BASELINE", "3:SQL");
+        assertThat(history(V1_SHARD)).containsExactly("1:BASELINE", "2:SQL", "3:SQL", "4:SQL");
+        assertThat(history(V2_SHARD)).containsExactly("2:BASELINE", "3:SQL", "4:SQL");
     }
 
     private static PostgreSQLContainer shard(String... initScripts) {

@@ -70,6 +70,24 @@ public class TransactionsEntity {
     @Column(name = "idempotency_key", updatable = false)
     private UUID idempotencyKey;
 
+    @Column(name = "quote_id", updatable = false)
+    private UUID quoteId;
+
+    @Column(name = "rate_id", updatable = false)
+    private Long rateId;
+
+    @Column(name = "exchange_rate", updatable = false)
+    private BigDecimal exchangeRate;
+
+    @Column(name = "credit_amount", precision = 15, scale = 2, updatable = false)
+    private BigDecimal creditAmount;
+
+    @Column(name = "source_code", length = 3, updatable = false)
+    private String sourceCode;
+
+    @Column(name = "destination_code", length = 3, updatable = false)
+    private String destinationCode;
+
     @Column(name = "request_hash", length = 64, updatable = false)
     private String requestHash;
 }

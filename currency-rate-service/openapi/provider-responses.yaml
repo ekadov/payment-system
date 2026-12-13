@@ -1,0 +1,24 @@
+openapi: 3.0.3
+info:
+  title: Provider response models
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ExchangeRateResponse:
+      type: object
+      properties:
+        result: { type: string }
+        base_code: { type: string }
+        time_last_update_unix: { type: integer, format: int64 }
+        rates:
+          type: object
+          additionalProperties: { type: number }
+    FrankfurterResponse:
+      type: object
+      properties:
+        base: { type: string }
+        date: { type: string, format: date }
+        rates:
+          type: object
+          additionalProperties: { type: number }

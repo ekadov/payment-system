@@ -206,6 +206,12 @@ docker compose restart grafana
 docker compose down
 ```
 
+## Currency Rate Service
+
+[Настройка курсов и пример перевода](currency-rate-service/README.md).
+Для переводов вызовите `/v1/transactions/transfer/init`, затем передайте полученный
+`quoteToken` в `/v1/transactions/transfer/confirm` с заголовком `Idempotency-Key`.
+
 ## Transaction Service
 
 Порт Transaction Service (`8084`) не публикуется наружу: сервис доступен только внутри сети

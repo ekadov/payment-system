@@ -50,22 +50,26 @@ public class TransactionService {
     private final OutboxService outboxService;
     private final TransactionKafkaProperties kafkaProperties;
     private final TransactionMetrics metrics;
+    private final TransferQuoteSigner signer;
 
     @Transactional(readOnly = true)
     public TransactionInitResponse init(TransactionType type, TransactionRequest request) {
         TransactionCommand command = fromRequest(type, request, null);
         WalletEntity source = requireUsableSource(command, false);
-        if (type == TransactionType.TRANSFER) {
-            requireUsableTarget(command, source);
-        }
         BigDecimal fee = calculateFee(type, command.amount());
         BigDecimal total = command.amount().add(fee);
         boolean available = type == TransactionType.DEPOSIT || source.getBalance().compareTo(total) >= 0;
         metrics.initialized(type, available);
         log.info("Transaction initialized: type={}, walletId={}, amount={}, fee={}, available={}",
                 type, command.walletUid(), command.amount(), fee, available);
-        return new TransactionInitResponse(type, command.amount(), fee, total, available)
+        var response = new TransactionInitResponse(type, command.amount(), fee, total, available)
                 .failureReason(available ? null : "INSUFFICIENT_FUNDS");
+        if (type == TransactionType.TRANSFER) {
+            var quote = quote(command, source, request.getRateSnapshot(), fee, total);
+            response.debitAmount(total).creditAmount(quote.credit()).rateSnapshot(request.getRateSnapshot())
+                    .quoteToken(signer.sign(quote)).expiresAt(toOffset(quote.expiresAt()));
+        }
+        return response;
     }
 
     @Transactional
@@ -81,7 +85,7 @@ public class TransactionService {
         TransactionsEntity transaction = switch (type) {
             case DEPOSIT -> confirmDeposit(command);
             case WITHDRAWAL -> confirmWithdrawal(command);
-            case TRANSFER -> confirmTransfer(command);
+            case TRANSFER -> throw new BadRequestException("QUOTE_REQUIRED");
         };
         metrics.confirmed(type, transaction.getStatus());
         log.info("Transaction confirmed: transactionId={}, type={}, status={}, amount={}, fee={}",
@@ -231,10 +235,45 @@ public class TransactionService {
         return transaction;
     }
 
-    /**
-     * Кошельки могут находиться на разных шардах
-     */
-    private TransactionsEntity confirmTransfer(TransactionCommand command) {
+    private TransferQuote quote(TransactionCommand command, WalletEntity source, RateSnapshot snapshot,
+                                BigDecimal fee, BigDecimal total) {
+        WalletEntity target = walletService.getWalletEntity(command.targetWalletUid());
+        requireActive(target);
+        String from = walletService.getWalletType(source).getCurrencyCode();
+        String to = walletService.getWalletType(target).getCurrencyCode();
+        if (snapshot == null || !from.equals(snapshot.getSourceCode()) || !to.equals(snapshot.getDestinationCode())
+                || snapshot.getRate() == null || snapshot.getRate().signum() <= 0) {
+            throw new BadRequestException("Missing rate or unexpected wallet currencies");
+        }
+        if (from.equals(to)) {
+            if (snapshot.getRate().compareTo(BigDecimal.ONE) != 0 || snapshot.getRateId() != null) {
+                throw new BadRequestException("Same currency transfers require rate 1");
+            }
+        } else if (snapshot.getRateId() == null || snapshot.getRateId() <= 0 || snapshot.getEffectiveAt() == null
+                || snapshot.getProviderCode() == null || snapshot.getProviderCode().isBlank()) {
+            throw new BadRequestException("Incomplete rate snapshot");
+        }
+        var credit = normalizeAmount(command.amount().multiply(snapshot.getRate())
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+        var now = Instant.now();
+        return new TransferQuote(UUID.randomUUID(), command.userUid(), target.getUserUid(), source.getUid(),
+                target.getUid(), command.amount(), command.comment(), from, to, snapshot.getRateId(),
+                snapshot.getRate(), snapshot.getProviderCode(),
+                snapshot.getEffectiveAt() == null ? null : snapshot.getEffectiveAt().toInstant(),
+                fee, total, credit, now, signer.expiresAt(now));
+    }
+
+    @Transactional
+    public TransactionConfirmResponse confirmTransfer(UUID user, UUID key, String token) {
+        if (key == null) {
+            throw new BadRequestException("Idempotency-Key is required");
+        }
+        var quote = signer.verify(token, user);
+        var command = transferCommand(quote, key);
+        var previous = findPrevious(TransactionType.TRANSFER, command);
+        if (previous.isPresent()) {
+            return toConfirmResponse(previous.get());
+        }
         // Блокировки берутся в порядке UUID, чтобы встречные переводы не приводили к дедлоку.
         UUID firstId = command.walletUid().compareTo(command.targetWalletUid()) < 0
                 ? command.walletUid() : command.targetWalletUid();
@@ -244,11 +283,35 @@ public class TransactionService {
         WalletEntity source = first.getUid().equals(command.walletUid()) ? first : second;
         WalletEntity target = first.getUid().equals(command.targetWalletUid()) ? first : second;
         validateSource(source, command);
-        validateTarget(source, target);
-        BigDecimal fee = calculateFee(TransactionType.TRANSFER, command.amount());
-        debit(source, command.amount().add(fee));
-        target.setBalance(target.getBalance().add(command.amount()));
-        return saveTransaction(command, TransactionType.TRANSFER, TransactionStatusEntity.COMPLETED, fee);
+        requireActive(target);
+        if (!target.getUserUid().equals(quote.recipient())
+                || !walletService.getWalletType(target).getCurrencyCode().equals(quote.to())) {
+            throw new BadRequestException("Wallet details changed");
+        }
+        var replay = findPrevious(TransactionType.TRANSFER, command);
+        if (replay.isPresent()) {
+            return toConfirmResponse(replay.get());
+        }
+        if (transactionsRepository.existsByUserUidAndQuoteId(user, quote.quoteId())) {
+            throw new ConflictException("QUOTE_ALREADY_USED");
+        }
+        debit(source, quote.debit());
+        target.setBalance(target.getBalance().add(quote.credit()));
+        var transaction = saveTransaction(command, TransactionType.TRANSFER,
+                TransactionStatusEntity.COMPLETED, quote.fee());
+        metrics.confirmed(TransactionType.TRANSFER, transaction.getStatus());
+        return toConfirmResponse(transaction);
+    }
+
+    private TransactionCommand transferCommand(TransferQuote quote, UUID key) {
+        return new TransactionCommand(quote.user(), quote.source(), quote.target(), quote.amount(),
+                quote.from(), null, null, quote.comment(), key, quote);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<TransactionConfirmResponse> replayTransfer(UUID user, UUID key, String token) {
+        var command = transferCommand(signer.verify(token, user), key);
+        return findPrevious(TransactionType.TRANSFER, command).map(this::toConfirmResponse);
     }
 
     private TransactionsEntity saveTransaction(TransactionCommand command, TransactionType type,
@@ -265,6 +328,11 @@ public class TransactionService {
                 .setFee(fee)
                 .setIdempotencyKey(command.idempotencyKey())
                 .setRequestHash(command.requestHash(type));
+        if (command.quote() != null) {
+            var quote = command.quote();
+            entity.setQuoteId(quote.quoteId()).setRateId(quote.rateId()).setExchangeRate(quote.rate())
+                    .setSourceCode(quote.from()).setDestinationCode(quote.to()).setCreditAmount(quote.credit());
+        }
         return transactionsRepository.saveAndFlush(entity);
     }
 
@@ -289,11 +357,6 @@ public class TransactionService {
         return wallet;
     }
 
-    private void requireUsableTarget(TransactionCommand command, WalletEntity source) {
-        WalletEntity target = walletService.getWalletEntity(command.targetWalletUid());
-        validateTarget(source, target);
-    }
-
     private void validateSource(WalletEntity wallet, TransactionCommand command) {
         if (!wallet.getUserUid().equals(command.userUid())) {
             throw new BadRequestException("Wallet does not belong to the user");
@@ -301,15 +364,6 @@ public class TransactionService {
         requireActive(wallet);
         if (command.currency() != null) {
             requireCurrency(wallet, command.currency());
-        }
-    }
-
-    private void validateTarget(WalletEntity source, WalletEntity target) {
-        requireActive(target);
-        WalletTypesEntity sourceType = walletService.getWalletType(source);
-        WalletTypesEntity targetType = walletService.getWalletType(target);
-        if (!sourceType.getCurrencyCode().equalsIgnoreCase(targetType.getCurrencyCode())) {
-            throw new BadRequestException("Wallet currencies do not match");
         }
     }
 
@@ -420,7 +474,7 @@ public class TransactionService {
         return new TransactionCommand(request.getUserUid(), request.getWalletUid(),
                 type == TransactionType.TRANSFER ? request.getTargetWalletUid() : null,
                 normalizeAmount(request.getAmount()), request.getCurrency(), request.getPaymentMethodId(),
-                request.getDestination(), request.getComment(), idempotencyKey);
+                request.getDestination(), request.getComment(), idempotencyKey, null);
     }
 
     private BigDecimal normalizeAmount(BigDecimal amount) {
@@ -439,7 +493,7 @@ public class TransactionService {
 
     private record TransactionCommand(UUID userUid, UUID walletUid, UUID targetWalletUid, BigDecimal amount,
                                       String currency, Long paymentMethodId, String destination, String comment,
-                                      UUID idempotencyKey) {
+                                      UUID idempotencyKey, TransferQuote quote) {
 
         /**
          * Hash запроса: ключ нельзя переиспользовать для операции с другими параметрами.
@@ -451,6 +505,9 @@ public class TransactionService {
                     currency == null ? null : currency.toUpperCase(Locale.ROOT), paymentMethodId, destination, comment}) {
                 String value = field == null ? "" : field.toString();
                 canonical.append(field == null ? -1 : value.length()).append(':').append(value).append(';');
+            }
+            if (quote != null) {
+                canonical.append(quote.quoteId());
             }
             try {
                 byte[] digest = MessageDigest.getInstance("SHA-256")

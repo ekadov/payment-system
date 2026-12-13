@@ -21,7 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import ru.individuals.api.client.currency.generated.api.RatesApi;
 import ru.individuals.api.client.transaction.generated.api.TransactionsApi;
+import ru.individuals.api.client.transaction.generated.model.RateSnapshot;
+import ru.individuals.api.client.transaction.generated.model.TransferConfirmation;
+import ru.individuals.api.dto.TransferInitRequest;
 import ru.individuals.api.client.transaction.generated.api.WalletsApi;
 import ru.individuals.api.client.transaction.generated.model.CreateWalletRequest;
 import ru.individuals.api.client.transaction.generated.model.TransactionConfirmResponse;
@@ -34,10 +38,12 @@ import ru.individuals.api.client.transaction.generated.model.TransactionType;
 import ru.individuals.api.client.transaction.generated.model.WalletResponse;
 import ru.individuals.api.config.TransactionServiceTokenRelay;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.FORBIDDEN;
 
 @RestController
@@ -49,6 +55,7 @@ public class TransactionProxyController {
 
     private final TransactionsApi transactionsApi;
     private final WalletsApi walletsApi;
+    private final RatesApi ratesApi;
 
     @PostMapping("/wallets")
     public Mono<ResponseEntity<WalletResponse>> createWallet(@AuthenticationPrincipal Jwt jwt,
@@ -72,9 +79,45 @@ public class TransactionProxyController {
         return blocking(jwt, () -> walletsApi.getUserWallets(userUid));
     }
 
+    @PostMapping("/transactions/transfer/init")
+    public Mono<TransactionInitResponse> initTransfer(@AuthenticationPrincipal Jwt jwt,
+                                                       @RequestBody TransferInitRequest request) {
+        if (request.getWalletUid() == null || request.getTargetWalletUid() == null || request.getAmount() == null) {
+            throw new ResponseStatusException(BAD_REQUEST, "Wallets and amount are required");
+        }
+        return blocking(jwt, () -> {
+            WalletResponse source = walletsApi.getWallet(request.getWalletUid());
+            requireCurrentUser(jwt, source.getUserUid());
+            String from = source.getCurrencyCode();
+            String to = walletsApi.getWalletCurrency(request.getTargetWalletUid()).getCurrencyCode();
+            var snapshot = new RateSnapshot().sourceCode(from).destinationCode(to).rate(BigDecimal.ONE);
+            if (!from.equals(to)) {
+                var rate = ratesApi.getRate(from, to, null);
+                if (!from.equals(rate.getSourceCode()) || !to.equals(rate.getDestinationCode())) {
+                    throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_GATEWAY, "Unexpected pair");
+                }
+                snapshot.rateId(rate.getRateId()).rate(rate.getRate()).effectiveAt(rate.getEffectiveAt())
+                        .providerCode(rate.getProviderCode());
+            }
+            var internal = new TransactionRequest().userUid(currentUser(jwt)).walletUid(request.getWalletUid())
+                    .targetWalletUid(request.getTargetWalletUid()).amount(request.getAmount())
+                    .comment(request.getComment()).rateSnapshot(snapshot);
+            return transactionsApi.initTransaction(TransactionType.TRANSFER, internal);
+        });
+    }
+
+    @PostMapping("/transactions/transfer/confirm")
+    public Mono<TransactionConfirmResponse> confirmTransfer(@AuthenticationPrincipal Jwt jwt,
+            @RequestHeader("Idempotency-Key") UUID key, @RequestBody TransferConfirmation request) {
+        return blocking(jwt, () -> transactionsApi.confirmTransfer(key, request));
+    }
+
     @PostMapping("/transactions/{type}/init")
     public Mono<TransactionInitResponse> init(@AuthenticationPrincipal Jwt jwt, @PathVariable TransactionType type,
                                                @RequestBody TransactionRequest request) {
+        if (type == TransactionType.TRANSFER) {
+            throw new ResponseStatusException(BAD_REQUEST, "Use /transactions/transfer");
+        }
         requireCurrentUser(jwt, request.getUserUid());
         return blocking(jwt, () -> transactionsApi.initTransaction(type, request));
     }
@@ -84,6 +127,9 @@ public class TransactionProxyController {
                                                      @PathVariable TransactionType type,
                                                      @RequestHeader("Idempotency-Key") UUID idempotencyKey,
                                                      @RequestBody TransactionRequest request) {
+        if (type == TransactionType.TRANSFER) {
+            throw new ResponseStatusException(BAD_REQUEST, "Use /transactions/transfer");
+        }
         requireCurrentUser(jwt, request.getUserUid());
         return blocking(jwt, () -> transactionsApi.confirmTransaction(type, idempotencyKey, request));
     }

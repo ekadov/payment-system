@@ -108,7 +108,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
 
   # Кошельки и транзакции: Individuals API проверяет, что userUid совпадает с sub токена,
-  # и пересылает запрос в Transaction Service. Модели — из контракта Transaction Service.
+  # и пересылает запрос в Transaction Service. Модели - из контракта Transaction Service.
   # Ошибки Transaction Service (400, 404, 409) возвращаются с тем же кодом и телом.
   /wallets:
     post:
@@ -184,6 +184,61 @@ paths:
         '401': *unauthorized
         '403': *forbidden
 
+  /transactions/transfer/init:
+    post:
+      summary: Рассчитать перевод по текущему курсу
+      security:
+        - bearerAuth: [ ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferInitRequest'
+      responses:
+        '200':
+          description: Суммы списания и зачисления, курс, quoteToken и expiresAt
+          content:
+            application/json:
+              schema:
+                $ref: '../../transaction-service/openapi/transaction-service.yaml#/components/schemas/TransactionInitResponse'
+        '404':
+          description: Кошелёк или актуальный курс недоступен
+        '403': *forbidden
+
+  /transactions/transfer/confirm:
+    post:
+      security:
+        - bearerAuth: [ ]
+      operationId: confirmTransfer
+      summary: Подтвердить подписанные условия перевода
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../../transaction-service/openapi/transaction-service.yaml#/components/schemas/TransferConfirmation'
+      responses:
+        '200':
+          description: Перевод выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '../../transaction-service/openapi/transaction-service.yaml#/components/schemas/TransactionConfirmResponse'
+        '400':
+          description: INVALID_QUOTE или EXPIRED_QUOTE
+        '403':
+          description: Условия выданы другому пользователю
+        '409':
+          description: Недостаточно средств или условия уже использованы
+        '422':
+          description: Ключ идемпотентности занят другим запросом
+
   /transactions/{type}/init:
     post:
       summary: Расчёт условий операции без записи в БД
@@ -195,7 +250,8 @@ paths:
           in: path
           required: true
           schema:
-            $ref: '../../transaction-service/openapi/transaction-service.yaml#/components/schemas/TransactionType'
+            type: string
+            enum: [deposit, withdrawal]
       requestBody:
         required: true
         content:
@@ -238,7 +294,7 @@ paths:
               $ref: '../../transaction-service/openapi/transaction-service.yaml#/components/schemas/TransactionRequest'
       responses:
         '200':
-          description: Транзакция создана (deposit/withdrawal — PENDING, transfer — COMPLETED)
+          description: Транзакция создана (deposit/withdrawal - PENDING)
           content:
             application/json:
               schema:
@@ -333,6 +389,14 @@ components:
       bearerFormat: JWT
 
   schemas:
+    TransferInitRequest:
+      type: object
+      required: [walletUid, targetWalletUid, amount]
+      properties:
+        walletUid: { type: string, format: uuid }
+        targetWalletUid: { type: string, format: uuid }
+        amount: { type: number }
+        comment: { type: string, maxLength: 256 }
     UserRegistrationRequest:
       type: object
       required: [ email, password, confirm_password ]

@@ -93,6 +93,15 @@ class ShardingIntegrationTest {
         users.forEach(user -> assertThat(walletService.getByUserUid(user)).hasSize(1));
     }
 
+    private ru.transaction.service.generated.dto.TransactionConfirmResponse transfer(
+            UUID sender, WalletResponse source, WalletResponse target) {
+        var request = new TransactionRequest(sender, source.getUid(), new BigDecimal("40.00"))
+                .targetWalletUid(target.getUid())
+                .rateSnapshot(new ru.transaction.service.generated.dto.RateSnapshot("USD", "USD", BigDecimal.ONE));
+        String token = transactionService.init(TransactionType.TRANSFER, request).getQuoteToken();
+        return transactionService.confirmTransfer(sender, UUID.randomUUID(), token);
+    }
+
     @Test
     void crossShardTransferIsAppliedToBothShards() throws Exception {
         UUID sender = UUID.randomUUID();
@@ -101,9 +110,7 @@ class ShardingIntegrationTest {
         WalletResponse target = walletService.createWallet(new CreateWalletRequest(recipient, USD_WALLET_TYPE, "dst"));
         setBalance(source.getUid(), new BigDecimal("100.00"));
 
-        var response = transactionService.confirm(TransactionType.TRANSFER, UUID.randomUUID(),
-                new TransactionRequest(sender, source.getUid(), new BigDecimal("40.00"))
-                        .targetWalletUid(target.getUid()));
+        var response = transfer(sender, source, target);
 
         assertThat(response.getStatus().name()).isEqualTo("COMPLETED");
         assertThat(walletService.getByUid(source.getUid()).getBalance()).isEqualByComparingTo("59.80");
@@ -119,9 +126,7 @@ class ShardingIntegrationTest {
         WalletResponse target = walletService.createWallet(new CreateWalletRequest(recipient, USD_WALLET_TYPE, "dst"));
         setBalance(source.getUid(), new BigDecimal("10.00"));
 
-        assertThatThrownBy(() -> transactionService.confirm(TransactionType.TRANSFER, UUID.randomUUID(),
-                new TransactionRequest(sender, source.getUid(), new BigDecimal("40.00"))
-                        .targetWalletUid(target.getUid())))
+        assertThatThrownBy(() -> transfer(sender, source, target))
                 .isInstanceOf(ConflictException.class);
 
         assertThat(walletService.getByUid(source.getUid()).getBalance()).isEqualByComparingTo("10.00");
@@ -145,9 +150,7 @@ class ShardingIntegrationTest {
 
         failCommitOnWalletUpdate(targetShard, target.getUid());
         try {
-            assertThatThrownBy(() -> transactionService.confirm(TransactionType.TRANSFER, UUID.randomUUID(),
-                    new TransactionRequest(sender, source.getUid(), new BigDecimal("40.00"))
-                            .targetWalletUid(target.getUid())))
+            assertThatThrownBy(() -> transfer(sender, source, target))
                     .isInstanceOf(RuntimeException.class);
         } finally {
             removeCommitFailure(targetShard);
