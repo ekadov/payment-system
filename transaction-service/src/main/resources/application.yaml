@@ -93,10 +93,17 @@ logging:
   loki:
     url: ${LOKI_URL:http://localhost:3100/loki/api/v1/push}
 
+rate-snapshot:
+  # Общий секрет с Individuals API: подтверждает происхождение снимка курса в init.
+  signing-key: ${RATE_SNAPSHOT_KEY:}
+
 transaction:
   security:
     # Принимаются только токены, выпущенные Keycloak для клиента шлюза (claim azp).
     authorized-party: ${KEYCLOAK_CLIENT_ID:my-client-id}
+  quote:
+    signing-key: ${QUOTE_SIGNING_KEY:}
+    ttl: PT5M
   kafka:
     topics:
       deposit-requested: deposit-requested

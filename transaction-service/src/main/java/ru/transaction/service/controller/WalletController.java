@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import ru.transaction.service.generated.api.WalletsApiDelegate;
 import ru.transaction.service.generated.dto.CreateWalletRequest;
+import ru.transaction.service.generated.dto.WalletCurrency;
 import ru.transaction.service.generated.dto.WalletResponse;
 import ru.transaction.service.service.WalletService;
 
@@ -34,6 +35,11 @@ public class WalletController implements WalletsApiDelegate {
     public ResponseEntity<List<WalletResponse>> getUserWallets(UUID userUid) {
         currentUser.requireOwner(userUid);
         return ResponseEntity.ok(walletService.getByUserUid(userUid));
+    }
+
+    @Override
+    public ResponseEntity<WalletCurrency> getWalletCurrency(UUID walletUid) {
+        return ResponseEntity.ok(new WalletCurrency(walletService.getByUid(walletUid).getCurrencyCode()));
     }
 
     @Override

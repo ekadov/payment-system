@@ -29,3 +29,12 @@ scrape_configs:
     relabel_configs:
       - target_label: env
         replacement: 'production'
+
+  - job_name: 'currency-rate-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['currency-rate-service:8083']
+
+    relabel_configs:
+      - target_label: env
+        replacement: 'production'

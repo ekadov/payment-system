@@ -17,5 +17,7 @@ public interface TransactionsRepository extends JpaRepository<TransactionsEntity
     @Query("select transaction from TransactionsEntity transaction where transaction.uid = :uid")
     Optional<TransactionsEntity> findByUidForUpdate(UUID uid);
 
+    boolean existsByUserUidAndQuoteId(UUID userUid, UUID quoteId);
+
     Optional<TransactionsEntity> findByUserUidAndIdempotencyKey(UUID userUid, UUID idempotencyKey);
 }

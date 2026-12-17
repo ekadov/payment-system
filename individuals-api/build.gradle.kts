@@ -76,6 +76,7 @@ dependencies {
 
 val openApiOutputDir = layout.buildDirectory.dir("generated-sources/openapi")
 val keycloakOpenApiOutputDir = layout.buildDirectory.dir("generated-sources/keycloak-openapi")
+val currencyOpenApiOutputDir = layout.buildDirectory.dir("generated-sources/currency-openapi")
 val transactionOpenApiOutputDir = layout.buildDirectory.dir("generated-sources/transaction-openapi")
 
 openApiGenerate {
@@ -93,7 +94,7 @@ openApiGenerate {
     schemaMappings.set(
         listOf(
             "CreateWalletRequest", "WalletResponse", "WalletStatus", "TransactionType", "TransactionStatus",
-            "TransactionRequest", "TransactionInitResponse", "TransactionConfirmResponse",
+            "TransferConfirmation", "RateSnapshot", "TransactionRequest", "TransactionInitResponse", "TransactionConfirmResponse",
             "TransactionStatusResponse", "TransactionPageResponse"
         ).associateWith { "ru.individuals.api.client.transaction.generated.model.$it" }
     )
@@ -120,6 +121,7 @@ sourceSets {
     named("main") {
         java.srcDir(openApiOutputDir.map { it.dir("src/main/java") })
         java.srcDir(keycloakOpenApiOutputDir.map { it.dir("src/main/java") })
+        java.srcDir(currencyOpenApiOutputDir.map { it.dir("src/main/java") })
         java.srcDir(transactionOpenApiOutputDir.map { it.dir("src/main/java") })
     }
 }
@@ -127,6 +129,7 @@ sourceSets {
 tasks.named("compileJava") {
     dependsOn(tasks.named("openApiGenerate"))
     dependsOn(tasks.named("generateKeycloakClient"))
+    dependsOn(tasks.named("generateCurrencyClient"))
     dependsOn(tasks.named("generateTransactionClient"))
 }
 
@@ -139,6 +142,29 @@ tasks.register<org.openapitools.generator.gradle.plugin.tasks.GenerateTask>("gen
     apiPackage.set("ru.individuals.api.client.transaction.generated.api")
     modelPackage.set("ru.individuals.api.client.transaction.generated.model")
     invokerPackage.set("ru.individuals.api.client.transaction.generated.invoker")
+    generateApiDocumentation.set(false)
+    generateModelDocumentation.set(false)
+    generateApiTests.set(false)
+    generateModelTests.set(false)
+    configOptions.set(mapOf(
+        "library" to "feign",
+        "serializationLibrary" to "jackson",
+        "useJakartaEe" to "true",
+        "dateLibrary" to "java8",
+        "openApiNullable" to "false",
+        "hideGenerationTimestamp" to "true"
+    ))
+}
+
+tasks.register<org.openapitools.generator.gradle.plugin.tasks.GenerateTask>("generateCurrencyClient") {
+    description = "Currency Service Feign client generation"
+    generatorName.set("java")
+    library.set("feign")
+    inputSpec.set("$rootDir/../currency-rate-service/openapi/currency-rate-service.yaml")
+    outputDir.set(currencyOpenApiOutputDir.get().asFile.absolutePath)
+    apiPackage.set("ru.individuals.api.client.currency.generated.api")
+    modelPackage.set("ru.individuals.api.client.currency.generated.model")
+    invokerPackage.set("ru.individuals.api.client.currency.generated.invoker")
     generateApiDocumentation.set(false)
     generateModelDocumentation.set(false)
     generateApiTests.set(false)

@@ -51,7 +51,9 @@ services:
       KEYCLOAK_BASE_URL: http://keycloak:8080
       LOKI_URL: http://loki:3100/loki/api/v1/push
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318/v1/traces
+      CURRENCY_RATE_SERVICE_BASE_URL: http://currency-rate-service:8083/api/v1
       TRANSACTION_SERVICE_BASE_URL: http://transaction-service:8084/api/v1
+      RATE_SNAPSHOT_KEY: ${RATE_SNAPSHOT_KEY:-}
     depends_on:
       tempo:
         condition: service_healthy
@@ -61,6 +63,8 @@ services:
         condition: service_healthy
       loki:
         condition: service_healthy
+      currency-rate-service:
+        condition: service_started
       transaction-service:
         condition: service_healthy
     healthcheck:
@@ -256,6 +260,8 @@ services:
       - "8084"
     environment:
       SPRING_PROFILES_ACTIVE: sharding,loki
+      QUOTE_SIGNING_KEY: ${QUOTE_SIGNING_KEY:-}
+      RATE_SNAPSHOT_KEY: ${RATE_SNAPSHOT_KEY:-}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/my-realm
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318/v1/traces
@@ -280,5 +286,45 @@ services:
       retries: 10
       start_period: 90s
 
+  currency-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: currency_service
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - currency-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d currency_service"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  currency-rate-service:
+    build:
+      context: .
+      dockerfile: currency-rate-service/Dockerfile
+    expose:
+      - "8083"
+    environment:
+      SPRING_PROFILES_ACTIVE: loki
+      DB_URL: jdbc:postgresql://currency-postgres:5432/currency_service
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318/v1/traces
+    depends_on:
+      currency-postgres:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
 volumes:
+  currency-data:
   nexus-data:

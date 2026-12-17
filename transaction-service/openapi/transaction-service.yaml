@@ -39,6 +39,23 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /wallets/{walletUid}/currency:
+    get:
+      tags: [wallets]
+      operationId: getWalletCurrency
+      summary: Валюта кошелька получателя без данных о владельце и балансе
+      parameters:
+        - $ref: '#/components/parameters/WalletUid'
+      responses:
+        '200':
+          description: Валюта получателя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletCurrency'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /wallets/{walletUid}:
     get:
       tags: [wallets]
@@ -100,11 +117,40 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /transactions/transfer/confirm:
+    post:
+      tags: [transactions]
+      operationId: confirmTransfer
+      summary: Подтвердить подписанные условия перевода
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferConfirmation'
+      responses:
+        '200':
+          description: Перевод выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionConfirmResponse'
+        '400':
+          description: INVALID_QUOTE или EXPIRED_QUOTE
+        '403':
+          description: Условия выданы другому пользователю
+        '409':
+          description: Недостаточно средств или условия уже использованы
+        '422':
+          description: Ключ идемпотентности занят другим запросом
+
   /transactions/{type}/confirm:
     post:
       tags: [transactions]
       operationId: confirmTransaction
-      summary: Подтверждение и запуск транзакции
+      summary: Подтверждение deposit или withdrawal
       description: >
         Идемпотентно по заголовку Idempotency-Key: повтор с тем же ключом и тем же телом запроса
         возвращает уже созданную транзакцию без повторного списания.
@@ -333,20 +379,45 @@ components:
 
     # Единая модель запроса для всех типов операций (тип задаётся параметром пути).
     # Обязательность полей зависит от типа и проверяется сервисом:
-    #   deposit    — currency, paymentMethodId;
-    #   withdrawal — currency, paymentMethodId, destination (опционально);
-    #   transfer   — targetWalletUid.
+    #   deposit    - currency, paymentMethodId;
+    #   withdrawal - currency, paymentMethodId, destination (опционально);
+    #   transfer   - targetWalletUid.
+    WalletCurrency:
+      type: object
+      required: [currencyCode]
+      properties:
+        currencyCode: { type: string }
+    TransferConfirmation:
+      type: object
+      required: [quoteToken]
+      properties:
+        quoteToken: { type: string, minLength: 1, maxLength: 8192 }
+    RateSnapshot:
+      type: object
+      required: [sourceCode, destinationCode, rate]
+      properties:
+        sourceCode: { type: string }
+        destinationCode: { type: string }
+        rate: { type: number }
+        rateId: { type: integer, format: int64 }
+        effectiveAt: { type: string, format: date-time }
+        providerCode: { type: string }
+        signature:
+          type: string
+          description: HMAC-подпись снимка общим секретом Individuals API; подтверждает происхождение курса.
     TransactionRequest:
       type: object
       required: [ userUid, walletUid, amount ]
       properties:
+        rateSnapshot:
+          $ref: '#/components/schemas/RateSnapshot'
         userUid:
           type: string
           format: uuid
         walletUid:
           type: string
           format: uuid
-          description: Кошелёк, с которым выполняется операция (для transfer — кошелёк-источник).
+          description: Кошелёк, с которым выполняется операция (для transfer - кошелёк-источник).
         targetWalletUid:
           type: string
           format: uuid
@@ -376,6 +447,12 @@ components:
       type: object
       required: [type, amount, fee, totalAmount, available]
       properties:
+        quoteToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+        debitAmount: { type: number }
+        creditAmount: { type: number }
+        rateSnapshot:
+          $ref: '#/components/schemas/RateSnapshot'
         type:
           $ref: '#/components/schemas/TransactionType'
         amount:
