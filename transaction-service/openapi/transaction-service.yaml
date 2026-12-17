@@ -402,6 +402,9 @@ components:
         rateId: { type: integer, format: int64 }
         effectiveAt: { type: string, format: date-time }
         providerCode: { type: string }
+        signature:
+          type: string
+          description: HMAC-подпись снимка общим секретом Individuals API; подтверждает происхождение курса.
     TransactionRequest:
       type: object
       required: [ userUid, walletUid, amount ]

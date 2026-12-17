@@ -21,7 +21,7 @@ flowchart TB
         ProviderRegistry[ProviderClientRegistry<br/>provider code to HTTP client]
         ClientA[Provider A HTTP client]
         ClientB[Provider B HTTP client]
-        Validator[ProviderResponseValidator<br/>coverage, timestamp, positive quotes]
+        Validator[ProviderResponseValidator<br/>coverage, quote age, positive quotes]
         Calculator[CrossRateCalculator<br/>all directed pairs A to B]
         Adjustment[RateAdjustmentResolver<br/>coefficient at switchAt]
         Writer[RateHistoryWriter<br/>atomic interval switch]

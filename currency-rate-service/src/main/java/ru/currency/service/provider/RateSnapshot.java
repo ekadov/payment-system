@@ -4,5 +4,9 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
 
-public record RateSnapshot(Instant timestamp, Map<String, BigDecimal> quotes) {
+/**
+ * Котировки провайдера. quotedAt - время самой котировки у провайдера (для FRK - дата
+ * публикации, приведённая к 00:00 UTC).
+ */
+public record RateSnapshot(Instant quotedAt, Map<String, BigDecimal> quotes) {
 }

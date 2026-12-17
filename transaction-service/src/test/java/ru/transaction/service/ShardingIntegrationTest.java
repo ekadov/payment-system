@@ -95,9 +95,11 @@ class ShardingIntegrationTest {
 
     private ru.transaction.service.generated.dto.TransactionConfirmResponse transfer(
             UUID sender, WalletResponse source, WalletResponse target) {
+        var snapshot = new ru.transaction.service.generated.dto.RateSnapshot("USD", "USD", BigDecimal.ONE);
+        snapshot.signature(new ru.transaction.service.service.RateSnapshotSigner("").sign(snapshot));
         var request = new TransactionRequest(sender, source.getUid(), new BigDecimal("40.00"))
                 .targetWalletUid(target.getUid())
-                .rateSnapshot(new ru.transaction.service.generated.dto.RateSnapshot("USD", "USD", BigDecimal.ONE));
+                .rateSnapshot(snapshot);
         String token = transactionService.init(TransactionType.TRANSFER, request).getQuoteToken();
         return transactionService.confirmTransfer(sender, UUID.randomUUID(), token);
     }

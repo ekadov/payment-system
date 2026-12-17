@@ -56,6 +56,7 @@ public class TransactionProxyController {
     private final TransactionsApi transactionsApi;
     private final WalletsApi walletsApi;
     private final RatesApi ratesApi;
+    private final ru.individuals.api.config.RateSnapshotSigner snapshotSigner;
 
     @PostMapping("/wallets")
     public Mono<ResponseEntity<WalletResponse>> createWallet(@AuthenticationPrincipal Jwt jwt,
@@ -99,6 +100,7 @@ public class TransactionProxyController {
                 snapshot.rateId(rate.getRateId()).rate(rate.getRate()).effectiveAt(rate.getEffectiveAt())
                         .providerCode(rate.getProviderCode());
             }
+            snapshot.signature(snapshotSigner.sign(snapshot));
             var internal = new TransactionRequest().userUid(currentUser(jwt)).walletUid(request.getWalletUid())
                     .targetWalletUid(request.getTargetWalletUid()).amount(request.getAmount())
                     .comment(request.getComment()).rateSnapshot(snapshot);

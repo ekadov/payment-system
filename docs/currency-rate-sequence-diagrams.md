@@ -32,14 +32,14 @@ sequenceDiagram
             loop Пока не получен первый полный валидный снимок
                 U->>P: Запросить котировки у следующего провайдера
                 P-->>U: Снимок или ошибка
-                U->>V: validate(snapshot, activeCurrencies, currentRates)
+                U->>V: validate(snapshot, activeCurrencies)
                 alt Ошибка транспорта или невалидный снимок
                     V-->>U: invalid
                     U->>M: provider attempt failed
                     Note over U,P: Перейти к следующему provider по priority ASC
                 else Полный валидный снимок
-                    V-->>U: valid snapshot and switchAt
-                    U->>U: Выбрать провайдера и прекратить попытки
+                    V-->>U: valid snapshot
+                    U->>U: switchAt = время сервиса (Clock); выбрать провайдера
                 end
             end
 
@@ -47,7 +47,7 @@ sequenceDiagram
                 U->>M: update failed, reason=no_valid_snapshot
                 Note over U,DB: Текущие интервалы не изменяются
             else Провайдер выбран
-                Note over U,V: Проверены общий UTC timestamp, полнота набора,<br/>quote != null и quote > 0,<br/>switchAt новее текущего набора
+                Note over U,V: Проверены quotedAt (не из будущего, не старше max-quote-age),<br/>полнота набора, quote != null и quote > 0.<br/>switchAt - единый момент переключения по времени сервиса,<br/>дата котировки провайдера не задаёт границы интервалов
                 U->>C: Построить все направленные пары A to B, A != B
                 C->>C: crossRate = quote(B) / quote(A)
                 C->>C: Выбрать coefficient(A to B, switchAt), default=1
@@ -103,16 +103,22 @@ sequenceDiagram
             RDB-->>R: Empty
             R-->>I: 404 ErrorResponse
             I-->>C: Курс недоступен
+        else Курс устарел (begin старше rates.max-age)
+            R-->>I: 503 ErrorResponse
+            I-->>C: Курс недоступен для нового расчёта
         else Актуальный курс найден
             RDB-->>R: rateId, rate, effectiveAt, providerCode
             R-->>I: RateResponse
-            I->>T: init with authenticated user,<br/>wallets, amount and immutable rate snapshot
+            I->>I: Подписать снимок курса общим секретом (HMAC)
+            I->>T: init with authenticated user, wallets, amount<br/>and immutable rate snapshot + signature
         end
     else Валюты совпадают
-        I->>T: init with authenticated user,<br/>wallets, amount and rate=1
+        I->>I: Подписать снимок rate=1 общим секретом (HMAC)
+        I->>T: init with authenticated user,<br/>wallets, amount and rate=1 + signature
     end
 
     opt Курс доступен либо валюты совпадают
+        T->>T: Проверить HMAC-подпись снимка (происхождение от Individuals API)
         T->>T: Проверить пользователя, кошельки, валюты и сумму
         T->>T: Рассчитать fee, debitAmount и creditAmount
         T->>T: Создать quoteId и expiresAt

@@ -50,6 +50,7 @@ class TransactionServiceTest {
     private WalletService walletService;
     @Mock
     private OutboxService outboxService;
+    private final RateSnapshotSigner snapshotSigner = new RateSnapshotSigner("");
     private TransactionService transactionService;
 
     @BeforeEach
@@ -57,7 +58,8 @@ class TransactionServiceTest {
         transactionService = new TransactionService(transactionsRepository, walletService, outboxService,
                 KAFKA_PROPERTIES, new TransactionMetrics(new SimpleMeterRegistry()),
                 new TransferQuoteSigner(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules(),
-                        "", Duration.ofMinutes(5)));
+                        "", Duration.ofMinutes(5)),
+                snapshotSigner);
     }
 
     @Test
@@ -201,6 +203,7 @@ class TransactionServiceTest {
 
         var snapshot = new RateSnapshot("USD", "EUR", new BigDecimal("0.85"))
                 .rateId(25L).providerCode("ERA").effectiveAt(java.time.OffsetDateTime.now());
+        snapshot.signature(snapshotSigner.sign(snapshot));
         var init = transactionService.init(TransactionType.TRANSFER, transfer(targetUid, "20.00").rateSnapshot(snapshot));
         assertThat(init.getCreditAmount()).isEqualByComparingTo("17.00");
         snapshot.rate(BigDecimal.TEN);
@@ -213,19 +216,37 @@ class TransactionServiceTest {
     }
 
     @Test
-    void transferWithoutSnapshotIsRejected() {
+    void transferWithoutTrustedSnapshotIsRejected() {
         UUID targetUid = UUID.randomUUID();
         WalletEntity source = wallet(walletUid, userUid, "100.00");
-        WalletEntity target = wallet(targetUid, UUID.randomUUID(), "0.00");
         when(walletService.getWalletEntity(walletUid)).thenReturn(source);
-        when(walletService.getWalletEntity(targetUid)).thenReturn(target);
-        when(walletService.getWalletType(source)).thenReturn(walletType("USD"));
-        when(walletService.getWalletType(target)).thenReturn(walletType("EUR"));
 
+        // Снимок без подписи Individuals API не принимается даже с корректными валютами.
+        var unsigned = new RateSnapshot("USD", "EUR", new BigDecimal("0.85"))
+                .rateId(25L).providerCode("ERA").effectiveAt(java.time.OffsetDateTime.now());
+        assertThatThrownBy(() -> transactionService.init(TransactionType.TRANSFER,
+                transfer(targetUid, "20.00").rateSnapshot(unsigned)))
+                .isInstanceOf(ru.transaction.service.exception.ForbiddenException.class);
         assertThatThrownBy(() -> transactionService.init(TransactionType.TRANSFER, transfer(targetUid, "20.00")))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("currencies");
+                .isInstanceOf(ru.transaction.service.exception.ForbiddenException.class);
         assertThat(source.getBalance()).isEqualByComparingTo("100.00");
+        verifyNoInteractions(transactionsRepository, outboxService);
+    }
+
+    @Test
+    void tamperedSnapshotSignatureIsRejected() {
+        UUID targetUid = UUID.randomUUID();
+        WalletEntity source = wallet(walletUid, userUid, "100.00");
+        when(walletService.getWalletEntity(walletUid)).thenReturn(source);
+        var snapshot = new RateSnapshot("USD", "EUR", new BigDecimal("0.85"))
+                .rateId(25L).providerCode("ERA").effectiveAt(java.time.OffsetDateTime.now());
+        snapshot.signature(snapshotSigner.sign(snapshot));
+        snapshot.rate(new BigDecimal("100"));
+
+        assertThatThrownBy(() -> transactionService.init(TransactionType.TRANSFER,
+                transfer(targetUid, "20.00").rateSnapshot(snapshot)))
+                .isInstanceOf(ru.transaction.service.exception.ForbiddenException.class);
+        verifyNoInteractions(transactionsRepository, outboxService);
     }
 
     @Test

@@ -76,7 +76,7 @@ public class TransactionsEntity {
     @Column(name = "rate_id", updatable = false)
     private Long rateId;
 
-    @Column(name = "exchange_rate", updatable = false)
+    @Column(name = "exchange_rate", precision = 38, scale = 12, updatable = false)
     private BigDecimal exchangeRate;
 
     @Column(name = "credit_amount", precision = 15, scale = 2, updatable = false)

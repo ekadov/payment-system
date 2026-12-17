@@ -53,6 +53,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318/v1/traces
       CURRENCY_RATE_SERVICE_BASE_URL: http://currency-rate-service:8083/api/v1
       TRANSACTION_SERVICE_BASE_URL: http://transaction-service:8084/api/v1
+      RATE_SNAPSHOT_KEY: ${RATE_SNAPSHOT_KEY:-}
     depends_on:
       tempo:
         condition: service_healthy
@@ -260,6 +261,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: sharding,loki
       QUOTE_SIGNING_KEY: ${QUOTE_SIGNING_KEY:-}
+      RATE_SNAPSHOT_KEY: ${RATE_SNAPSHOT_KEY:-}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/my-realm
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318/v1/traces

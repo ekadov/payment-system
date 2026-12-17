@@ -160,9 +160,13 @@ class TransactionFlowIntegrationTest {
                 .andExpect(jsonPath("$.balance").doesNotExist());
         var init = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(
                 transferJson(sender, source, target, "40.00"));
+        var crossSnapshot = new ru.transaction.service.generated.dto.RateSnapshot("USD", "EUR", new BigDecimal("0.85"))
+                .rateId(42L).providerCode("ERA")
+                .effectiveAt(java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+        crossSnapshot.signature(new ru.transaction.service.service.RateSnapshotSigner("").sign(crossSnapshot));
         init.putObject("rateSnapshot").put("sourceCode", "USD").put("destinationCode", "EUR")
                 .put("rateId", 42).put("providerCode", "ERA").put("rate", new BigDecimal("0.85"))
-                .put("effectiveAt", "2026-01-01T00:00:00Z");
+                .put("effectiveAt", "2026-01-01T00:00:00Z").put("signature", crossSnapshot.getSignature());
         var quote = read(perform(sender, post("/transactions/transfer/init"), init.toString())
                 .andExpect(status().isOk()).andExpect(jsonPath("$.creditAmount").value(34.0))
                 .andExpect(jsonPath("$.debitAmount").value(40.2)));
@@ -190,7 +194,10 @@ class TransactionFlowIntegrationTest {
 
         var init = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(
                 transferJson(sender, source, target, "40.00"));
-        init.putObject("rateSnapshot").put("sourceCode", "USD").put("destinationCode", "USD").put("rate", 1);
+        var sameSnapshot = new ru.transaction.service.generated.dto.RateSnapshot("USD", "USD", BigDecimal.ONE);
+        sameSnapshot.signature(new ru.transaction.service.service.RateSnapshotSigner("").sign(sameSnapshot));
+        init.putObject("rateSnapshot").put("sourceCode", "USD").put("destinationCode", "USD").put("rate", 1)
+                .put("signature", sameSnapshot.getSignature());
         var quote = read(perform(sender, post("/transactions/transfer/init"), init.toString())
                 .andExpect(status().isOk()));
         String body = objectMapper.createObjectNode().put("quoteToken", quote.get("quoteToken").asText()).toString();

@@ -6,7 +6,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import ru.currency.service.entity.Currency;
-import ru.currency.service.repository.ConversionRateRepository;
 import ru.currency.service.repository.CurrencyRepository;
 
 @Slf4j
@@ -14,7 +13,6 @@ import ru.currency.service.repository.CurrencyRepository;
 @RequiredArgsConstructor
 public class RateUpdateService {
     private final CurrencyRepository currencies;
-    private final ConversionRateRepository rates;
     private final ProviderSelectionService providers;
     private final CrossRateCalculator calculator;
     private final RateHistoryWriter history;
@@ -26,15 +24,15 @@ public class RateUpdateService {
         String failure = "configuration_error";
         try {
             var codes = currencies.findByActiveTrueOrderByCode().stream().map(Currency::getCode).toList();
-            var selected = providers.select(codes, rates.latestStart());
+            var selected = providers.select(codes);
             provider = selected.provider();
             failure = "calculation_error";
-            var next = calculator.calculate(codes, selected.snapshot(), provider);
+            var next = calculator.calculate(codes, selected.snapshot(), provider, selected.switchAt());
             failure = "persistence_error";
-            history.replace(selected.snapshot().timestamp(), next);
+            history.replace(selected.switchAt(), next);
             metrics.counter("rates.update.pairs", "provider", provider).increment(next.size());
             metrics.counter("rates.update.success", "provider", provider).increment();
-            log.info("Published {} pairs from {} effective at {}", next.size(), provider, selected.snapshot().timestamp());
+            log.info("Published {} pairs from {} effective at {}", next.size(), provider, selected.switchAt());
         } catch (RuntimeException ex) {
             String reason = ex instanceof UpdateFailure ? ex.getMessage() : failure;
             metrics.counter("rates.update.failed", "reason", reason).increment();

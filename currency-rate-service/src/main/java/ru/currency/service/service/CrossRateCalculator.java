@@ -8,6 +8,7 @@ import ru.currency.service.service.RateAdjustmentResolver.Pair;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -25,8 +26,8 @@ public class CrossRateCalculator {
         this.rounding = rounding;
     }
 
-    List<ConversionRate> calculate(List<String> codes, RateSnapshot snapshot, String provider) {
-        var coefficients = adjustments.resolve(snapshot.timestamp());
+    List<ConversionRate> calculate(List<String> codes, RateSnapshot snapshot, String provider, Instant switchAt) {
+        var coefficients = adjustments.resolve(switchAt);
         var quotes = snapshot.quotes();
         var pairs = new HashSet<Pair>();
         var rates = new ArrayList<ConversionRate>();
@@ -41,7 +42,7 @@ public class CrossRateCalculator {
                 if (rate.signum() <= 0 || !pairs.add(pair)) {
                     throw new UpdateFailure("calculation_error");
                 }
-                rates.add(new ConversionRate(source, destination, rate, snapshot.timestamp(), provider));
+                rates.add(new ConversionRate(source, destination, rate, switchAt, provider));
             }
         }
         if (rates.isEmpty() || rates.size() != codes.size() * (codes.size() - 1)) {

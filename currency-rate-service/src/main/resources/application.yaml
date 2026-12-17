@@ -19,6 +19,11 @@ rates:
   lock-at-most: PT5M
   scale: 12
   rounding: HALF_EVEN
+  # Допустимый возраст открытого интервала для нового расчёта (GET /rates без timestamp).
+  # Два интервала планировщика: один пропущенный запуск ещё не считается сбоем обновления.
+  max-age: PT2H
+  # Допустимый возраст котировки провайдера: дневные источники, включая выходные.
+  max-quote-age: PT72H
   exchange-url: https://open.er-api.com/v6/latest/USD
   frankfurter-url: https://api.frankfurter.dev/v1/latest?base=USD
 

@@ -39,6 +39,8 @@ class ShardMigrationIntegrationTest {
 
     private static final UUID V1_WALLET = UUID.randomUUID();
     private static final UUID V2_WALLET = UUID.randomUUID();
+    private static final UUID LEGACY_TRANSACTION = UUID.randomUUID();
+    private static final BigDecimal LEGACY_AMOUNT = new BigDecimal("77.70");
 
     @BeforeAll
     static void legacyData() throws Exception {
@@ -46,6 +48,7 @@ class ShardMigrationIntegrationTest {
         System.setProperty("transaction.shard1.url", V2_SHARD.getJdbcUrl() + "&currentSchema=transaction");
         insertWallet(V1_SHARD, V1_WALLET);
         insertWallet(V2_SHARD, V2_WALLET);
+        insertTransaction(V1_SHARD, V1_WALLET);
     }
 
     @AfterAll
@@ -61,6 +64,9 @@ class ShardMigrationIntegrationTest {
         assertThat(tableExists(V1_SHARD, "outbox_events")).isTrue();
         assertThat(history(V1_SHARD)).containsExactly("1:BASELINE", "2:SQL", "3:SQL", "4:SQL");
         assertThat(balance(V1_SHARD, V1_WALLET)).isEqualByComparingTo(BALANCE);
+        // Транзакция, сохранённая до миграции, переживает обновление схемы без потери данных.
+        assertThat(transactionAmount(V1_SHARD, LEGACY_TRANSACTION)).isEqualByComparingTo(LEGACY_AMOUNT);
+        assertThat(quoteColumnsExist(V1_SHARD)).isTrue();
 
         assertThat(history(V2_SHARD)).containsExactly("2:BASELINE", "3:SQL", "4:SQL");
         assertThat(balance(V2_SHARD, V2_WALLET)).isEqualByComparingTo(BALANCE);
@@ -100,6 +106,45 @@ class ShardMigrationIntegrationTest {
             try (ResultSet resultSet = statement.executeQuery()) {
                 assertThat(resultSet.next()).isTrue();
                 return resultSet.getBigDecimal(1);
+            }
+        }
+    }
+
+    private static void insertTransaction(PostgreSQLContainer shard, UUID walletUid) throws Exception {
+        try (Connection connection = connect(shard);
+             PreparedStatement statement = connection.prepareStatement("""
+                     insert into transaction.transactions (uid, user_uid, wallet_uid, amount, type, status)
+                     values (?, (select user_uid from transaction.wallets where uid = ?), ?, ?, 'DEPOSIT', 'COMPLETED')""")) {
+            statement.setObject(1, LEGACY_TRANSACTION);
+            statement.setObject(2, walletUid);
+            statement.setObject(3, walletUid);
+            statement.setBigDecimal(4, LEGACY_AMOUNT);
+            statement.executeUpdate();
+        }
+    }
+
+    private static BigDecimal transactionAmount(PostgreSQLContainer shard, UUID transactionUid) throws Exception {
+        try (Connection connection = connect(shard);
+             PreparedStatement statement = connection.prepareStatement(
+                     "select amount from transaction.transactions where uid = ?")) {
+            statement.setObject(1, transactionUid);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertThat(resultSet.next()).isTrue();
+                return resultSet.getBigDecimal(1);
+            }
+        }
+    }
+
+    private static boolean quoteColumnsExist(PostgreSQLContainer shard) throws Exception {
+        try (Connection connection = connect(shard);
+             PreparedStatement statement = connection.prepareStatement("""
+                     select count(*) from information_schema.columns
+                     where table_schema = 'transaction' and table_name = 'transactions'
+                     and column_name in ('quote_id', 'rate_id', 'exchange_rate', 'credit_amount',
+                                         'source_code', 'destination_code')""")) {
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertThat(resultSet.next()).isTrue();
+                return resultSet.getInt(1) == 6;
             }
         }
     }

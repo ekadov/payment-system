@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
 @WebFluxTest(controllers = TransactionProxyController.class)
-@Import({SecurityConfig.class, TransactionTypeConverter.class})
+@Import({SecurityConfig.class, TransactionTypeConverter.class, ru.individuals.api.config.RateSnapshotSigner.class})
 class TransactionProxyControllerTest {
 
     private static final UUID USER = UUID.randomUUID();

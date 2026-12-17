@@ -32,7 +32,7 @@ class ProviderHttpTest {
         SoftAssertions softAssertions = new SoftAssertions();
 
         softAssertions.assertThat(era).isEqualTo(frk);
-        softAssertions.assertThat(era.timestamp()).isEqualTo(Instant.parse("2025-01-01T00:00:00Z"));
+        softAssertions.assertThat(era.quotedAt()).isEqualTo(Instant.parse("2025-01-01T00:00:00Z"));
         softAssertions.assertThat(era.quotes()).containsEntry("USD", BigDecimal.ONE)
                 .containsEntry("EUR", new BigDecimal("0.901234567891234567"));
 

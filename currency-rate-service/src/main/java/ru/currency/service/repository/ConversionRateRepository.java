@@ -17,9 +17,6 @@ public interface ConversionRateRepository extends JpaRepository<ConversionRate, 
             """)
     Optional<ConversionRate> effectiveAt(String source, String destination, Instant at);
 
-    @Query("select max(r.rateBeginTime) from ConversionRate r where r.rateEndTime is null")
-    Instant latestStart();
-
     @Modifying
     @Query(value = """
             update conversion_rates set rate_end_time = :at, modified_at = now()

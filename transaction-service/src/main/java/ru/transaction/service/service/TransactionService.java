@@ -13,6 +13,7 @@ import ru.transaction.service.entity.*;
 import ru.transaction.service.entity.WalletStatus;
 import ru.transaction.service.exception.BadRequestException;
 import ru.transaction.service.exception.ConflictException;
+import ru.transaction.service.exception.ForbiddenException;
 import ru.transaction.service.exception.IdempotencyKeyReusedException;
 import ru.transaction.service.exception.NotFoundException;
 import ru.transaction.service.generated.dto.*;
@@ -51,6 +52,7 @@ public class TransactionService {
     private final TransactionKafkaProperties kafkaProperties;
     private final TransactionMetrics metrics;
     private final TransferQuoteSigner signer;
+    private final RateSnapshotSigner snapshotSigner;
 
     @Transactional(readOnly = true)
     public TransactionInitResponse init(TransactionType type, TransactionRequest request) {
@@ -237,6 +239,10 @@ public class TransactionService {
 
     private TransferQuote quote(TransactionCommand command, WalletEntity source, RateSnapshot snapshot,
                                 BigDecimal fee, BigDecimal total) {
+        // Снимок курса доверяем только от Individuals API: происхождение подтверждает HMAC подпись.
+        if (!snapshotSigner.verify(snapshot)) {
+            throw new ForbiddenException("Rate snapshot is not signed by Individuals API");
+        }
         WalletEntity target = walletService.getWalletEntity(command.targetWalletUid());
         requireActive(target);
         String from = walletService.getWalletType(source).getCurrencyCode();
